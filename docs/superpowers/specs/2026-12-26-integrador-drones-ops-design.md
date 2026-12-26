@@ -140,10 +140,10 @@ y uno fuera de la zona para ver un `failed`.
 ## Datos
 - `fleet.drones(id, status)`; `fleet.deliveries(id, destination, customer_phone, status, version, drone_id, took_off_at,
   last_seq, last_lat, last_lng, last_seen_at, created_at)`; `fleet.outbox(id, topic, key, payload, published_at)`.
-- `channel.deliveries(delivery_id, last_version)`; `channel.messages(id, user, text, delivery_id, kind, occurred_at, resolved_at,
+- `channel.deliveries(delivery_id, last_version)`; `channel.messages(id, author, text, delivery_id, kind, occurred_at, resolved_at,
   created_at)`, con `UNIQUE (delivery_id, kind)`; los mensajes de personas llevan ambos en `NULL`.
-- `sms.messages(id, delivery_id, kind, to, body, status, attempts, next_attempt_at, created_at)`, con `UNIQUE (delivery_id, kind)`;
-  `sms.provider_received(idempotency_key, to, body, received_at)`; `sms.outbox`.
+- `sms.messages(id, delivery_id, kind, phone, body, status, attempts, next_attempt_at, created_at)`, con `UNIQUE (delivery_id, kind)`;
+  `sms.provider_received(idempotency_key, phone, body, received_at)`; `sms.outbox`.
 
 `last_seen_at` es la hora de llegada de la última muestra, no la de emisión.
 

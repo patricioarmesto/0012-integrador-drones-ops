@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/patricioarmesto/0012-integrador-drones-ops/internal/contract"
@@ -18,13 +19,21 @@ func Run(ctx context.Context, dsn, broker string) {
 	s := &Store{DB: db, Outbox: &platform.Outbox{DB: db, Table: "sms.outbox", Writer: writer}}
 	p := &Provider{DB: db, WebhookURL: "http://127.0.0.1:8080/webhooks/sms"}
 
-	go s.Outbox.Run(ctx)
-	go platform.Consume(ctx, broker, "sms", contract.TopicStatusChanged, func(ctx context.Context, e contract.StatusChanged) error {
-		return s.Enqueue(ctx, e, time.Now())
+	// Antes de salir se espera a todos: el consumidor tiene que despedirse de Kafka.
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+
+	tasks.Go(func() { s.Outbox.Run(ctx) })
+	tasks.Go(func() {
+		platform.Consume(ctx, broker, "sms", contract.TopicStatusChanged, func(ctx context.Context, e contract.StatusChanged) error {
+			return s.Enqueue(ctx, e, time.Now())
+		})
 	})
-	go platform.Every(ctx, 200*time.Millisecond, "envío", func(ctx context.Context) error {
-		return s.SendDue(ctx, time.Now(), func(ctx context.Context, m Message) error {
-			return p.Accept(ctx, m.Key(), m.To, m.Body)
+	tasks.Go(func() {
+		platform.Every(ctx, 200*time.Millisecond, "envío", func(ctx context.Context) error {
+			return s.SendDue(ctx, time.Now(), func(ctx context.Context, m Message) error {
+				return p.Accept(ctx, m.Key(), m.To, m.Body)
+			})
 		})
 	})
 	platform.Serve(ctx, routes(s, p))

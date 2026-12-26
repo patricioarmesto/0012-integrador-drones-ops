@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,17 +27,25 @@ func Run(ctx context.Context, dsn, broker string) {
 	defer db.Close()
 	s, hub := &Store{DB: db}, NewHub()
 
+	// Antes de salir se espera a todos: el consumidor tiene que despedirse de Kafka.
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+
 	// Primero la base y después el WebSocket. Si muere en el medio, el aviso está
 	// en el historial que cada navegador pide al reconectar.
-	go platform.Consume(ctx, broker, "channel", contract.TopicStatusChanged, func(ctx context.Context, e contract.StatusChanged) error {
-		ms, err := s.StatusChanged(ctx, e, time.Now())
-		hub.Broadcast(ms)
-		return err
+	tasks.Go(func() {
+		platform.Consume(ctx, broker, "channel", contract.TopicStatusChanged, func(ctx context.Context, e contract.StatusChanged) error {
+			ms, err := s.StatusChanged(ctx, e, time.Now())
+			hub.Broadcast(ms)
+			return err
+		})
 	})
-	go platform.Consume(ctx, broker, "channel-sms", contract.TopicSMSFailed, func(ctx context.Context, e contract.SMSFailed) error {
-		ms, err := s.SMSFailed(ctx, e, time.Now())
-		hub.Broadcast(ms)
-		return err
+	tasks.Go(func() {
+		platform.Consume(ctx, broker, "channel-sms", contract.TopicSMSFailed, func(ctx context.Context, e contract.SMSFailed) error {
+			ms, err := s.SMSFailed(ctx, e, time.Now())
+			hub.Broadcast(ms)
+			return err
+		})
 	})
 	platform.Serve(ctx, routes(s, hub))
 }

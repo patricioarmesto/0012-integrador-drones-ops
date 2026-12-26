@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -42,19 +43,29 @@ func Run(ctx context.Context, dsn, broker string) {
 	s := &Store{DB: db, Outbox: &platform.Outbox{DB: db, Table: "fleet.outbox", Writer: writer}}
 	watch := &Watch{started: time.Now()}
 
-	go s.Outbox.Run(ctx)
-	go platform.Every(ctx, 2*time.Second, "asignación", func(ctx context.Context) error {
-		return s.Assign(ctx, time.Now())
+	// Antes de salir se espera a todos: el consumidor tiene que despedirse de Kafka.
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+
+	tasks.Go(func() { s.Outbox.Run(ctx) })
+	tasks.Go(func() {
+		platform.Every(ctx, 2*time.Second, "asignación", func(ctx context.Context) error {
+			return s.Assign(ctx, time.Now())
+		})
 	})
-	go platform.Every(ctx, time.Second, "control de señal", func(ctx context.Context) error {
-		if !watch.Ready(time.Now()) {
-			return nil
-		}
-		return s.LoseSignal(ctx, time.Now())
+	tasks.Go(func() {
+		platform.Every(ctx, time.Second, "control de señal", func(ctx context.Context) error {
+			if !watch.Ready(time.Now()) {
+				return nil
+			}
+			return s.LoseSignal(ctx, time.Now())
+		})
 	})
-	go platform.Consume(ctx, broker, "fleet", contract.TopicTelemetry, func(ctx context.Context, t contract.Telemetry) error {
-		watch.Heard(time.Now())
-		return s.Sample(ctx, t, time.Now())
+	tasks.Go(func() {
+		platform.Consume(ctx, broker, "fleet", contract.TopicTelemetry, func(ctx context.Context, t contract.Telemetry) error {
+			watch.Heard(time.Now())
+			return s.Sample(ctx, t, time.Now())
+		})
 	})
 	platform.Serve(ctx, routes(s))
 }

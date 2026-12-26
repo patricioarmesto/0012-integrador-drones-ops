@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -18,34 +19,42 @@ func Run(ctx context.Context, fleetURL, broker string) {
 	defer writer.Close()
 	f := NewFleet()
 
+	// Antes de salir se espera a todos: el consumidor tiene que despedirse de Kafka.
+	var tasks sync.WaitGroup
+	defer tasks.Wait()
+
 	// Van por separado: si fleet no contesta, se sigue volando con la última
 	// lista. Los drones no aterrizan porque se cayó la oficina.
-	go platform.Every(ctx, time.Second, "vuelos", func(ctx context.Context) error {
-		flights, err := fetch(ctx, fleetURL)
-		if err != nil {
-			return err
-		}
-		f.SetFlights(flights)
-		return nil
-	})
-	go platform.Every(ctx, time.Second, "telemetría", func(ctx context.Context) error {
-		samples := f.Pending(time.Now())
-		if len(samples) == 0 {
-			return nil
-		}
-		msgs := make([]kafka.Message, len(samples))
-		for i, s := range samples {
-			b, err := json.Marshal(s)
+	tasks.Go(func() {
+		platform.Every(ctx, time.Second, "vuelos", func(ctx context.Context) error {
+			flights, err := fetch(ctx, fleetURL)
 			if err != nil {
 				return err
 			}
-			msgs[i] = kafka.Message{Topic: contract.TopicTelemetry, Key: []byte(contract.Key(s.DeliveryID)), Value: b}
-		}
-		if err := writer.WriteMessages(ctx, msgs...); err != nil {
-			return err
-		}
-		f.Sent(samples)
-		return nil
+			f.SetFlights(flights)
+			return nil
+		})
+	})
+	tasks.Go(func() {
+		platform.Every(ctx, time.Second, "telemetría", func(ctx context.Context) error {
+			samples := f.Pending(time.Now())
+			if len(samples) == 0 {
+				return nil
+			}
+			msgs := make([]kafka.Message, len(samples))
+			for i, s := range samples {
+				b, err := json.Marshal(s)
+				if err != nil {
+					return err
+				}
+				msgs[i] = kafka.Message{Topic: contract.TopicTelemetry, Key: []byte(contract.Key(s.DeliveryID)), Value: b}
+			}
+			if err := writer.WriteMessages(ctx, msgs...); err != nil {
+				return err
+			}
+			f.Sent(samples)
+			return nil
+		})
 	})
 
 	mux := http.NewServeMux()
