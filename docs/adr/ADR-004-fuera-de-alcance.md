@@ -1,27 +1,41 @@
-# ADR-004: qué queda fuera de alcance a propósito
+# ADR-004: qué dejamos afuera a propósito
 
 Estado: aceptado.
 
-## Contexto
+## El problema
 
-El tema es qué se rompe al unir tres módulos. Repetir lo que cada uno ya mostró
-por separado lo taparía.
+Este ejercicio existe para mostrar qué se rompe al unir tres módulos. Si además
+incluyera todo lo que tendría un sistema real, ese tema quedaría tapado.
 
-## Decisión
+## La decisión
 
-| Tema | Qué haría falta en producción |
+Dejar afuera lo que no ayuda a ver ese problema.
+
+**Ya se vio en otro ejercicio:**
+
+| Tema | Dónde verlo |
 |---|---|
-| Mapa, batería y varios hubs | Ver 0011 |
-| Varios canales y búsqueda | Ver 0010 |
-| Rate limit y firma del webhook | Ver 0009 |
-| Autenticación | Hoy cualquiera elige su nombre y despacha |
-| Varias instancias o particiones | Presencia compartida y un solo publicador del outbox por vez |
-| Dead Letter Topic | Apartar los eventos ilegibles, que hoy se anotan y se saltean |
-| Exactly-Once y Schema Registry | Hoy: al menos una vez, con consumidores que toleran repetidos y campos nuevos |
-| Monitoreo | Métricas, trazas y alertas |
+| Mapa, batería y varios hubs | 0011 |
+| Varios canales y búsqueda | 0010 |
+| Límite de envíos y firma del webhook | 0009 |
 
-## Consecuencias
+**Haría falta en producción:**
 
-El proveedor simulado manda el acuse una sola vez: si se pierde, el SMS queda en
-`sent`. Tras una muerte brusca de `fleet`, Kafka tarda hasta 30 s en devolverle la
-partición; en ese tiempo no se detectan cortes de señal (el límite es de 40 s).
+| Qué falta | Qué pasa hoy |
+|---|---|
+| Autenticación | Cualquiera elige su nombre y puede despachar |
+| Varias copias de cada servicio | Hay una sola. Con más, habría que compartir quién está conectado y evitar que dos publiquen la misma outbox a la vez |
+| Apartar los eventos ilegibles (*Dead Letter Topic*) | Se anotan en el log y se saltean |
+| Que Kafka procese cada evento una sola vez (*Exactly-Once*) | Puede repetirlos; los módulos lo toleran ([ADR-003](ADR-003-idempotencia-por-clave-de-negocio.md)) |
+| Validar la forma de los eventos (*Schema Registry*) | Cada módulo ignora los campos que no conoce |
+| Monitoreo | No hay métricas, trazas ni alertas |
+
+## Qué nos cuesta
+
+Dos fallas que se pueden ver en la demo y no son errores a corregir:
+
+- **Un SMS puede quedar en "enviado" para siempre.** El proveedor simulado confirma la
+  entrega una sola vez; si esa confirmación se pierde, no la repite.
+- **Si `fleet` muere de golpe, por un rato no detecta cortes de señal.** Kafka puede
+  tardar hasta 30 s en volver a mandarle datos. Mientras tanto `fleet` espera, hasta
+  40 s, para no culpar al dron por un silencio que no es suyo.

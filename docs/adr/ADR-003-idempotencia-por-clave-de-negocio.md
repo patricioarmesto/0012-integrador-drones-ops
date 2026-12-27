@@ -1,29 +1,54 @@
-# ADR-003: idempotencia por clave de negocio
+# ADR-003: un solo aviso de cada tipo por entrega
 
 Estado: aceptado.
 
-## Contexto
+## El problema
 
-Cuando vuelve la señal, la entrega pasa otra vez a `flying`. Es un cambio
-legítimo, con `event_id` y `version` nuevos. Descartar eventos repetidos no lo
-frena, y el cliente recibiría dos veces "tu pedido está en camino".
+El cliente no tiene que recibir dos veces "tu pedido está en camino". Parece fácil:
+cada evento tiene un identificador (`event_id`), así que alcanzaría con descartar los
+que ya se vieron. Pero no alcanza:
 
-## Decisión
+1. El dron despega. `fleet` publica "volando", con `event_id` A. Sale el SMS.
+2. Se corta la señal. `fleet` publica "sin señal".
+3. Vuelve la señal. `fleet` publica "volando" otra vez, con `event_id` B.
 
-Cada repetición se frena donde se la puede reconocer:
+B no es una copia de A: es un evento nuevo y correcto, porque la entrega de verdad
+volvió a "volando". Quien compare identificadores lo deja pasar y manda el segundo
+SMS.
 
-| Repetición | Defensa |
-|---|---|
-| La misma muestra | `fleet` descarta `seq <= last_seq` |
-| El mismo evento | `channel` descarta `version <= last_version` |
-| Otro evento, mismo aviso | `UNIQUE (delivery_id, kind)` en `sms` y en `channel` |
-| El mismo SMS enviado dos veces | el proveedor descarta por clave de idempotencia |
+## La decisión
 
-## Consecuencias
+No preguntar "¿ya vi este evento?" sino **"¿ya le avisé esto al cliente?"**.
 
-La regla está en la base y vale aunque haya un error en el código que consume. A
-cambio, hay que decidir qué cuenta como "el mismo aviso": un segundo corte en la
-misma entrega reabre la alerta en vez de crear otra.
+La tabla de `sms` tiene la regla `UNIQUE (delivery_id, kind)`: por cada entrega puede
+haber un solo mensaje de cada tipo. Los tipos son "en camino" (`on_the_way`) y
+"resultado" (`result`). Cuando llega el evento B, la base ya tiene el "en camino" de
+esa entrega y no agrega otro.
 
-Queda un caso sin cubrir. Si `sms` vuelve de una caída y lee el final del viaje
-más de 1 s después de leer el despegue, el cliente recibe los dos avisos juntos.
+A esto se le dice *idempotencia por clave de negocio*: procesar algo dos veces deja el
+mismo resultado que procesarlo una, y lo repetido se reconoce por lo que significa
+(entrega + tipo de aviso), no por un identificador técnico.
+
+Ese es el caso difícil, pero hay otras tres repeticiones. Cada una se frena donde se
+la puede reconocer:
+
+| Qué se repite | Ejemplo | Quién lo frena |
+|---|---|---|
+| Una muestra del dron | Al volver la señal repite las últimas 5 | `fleet`: ignora las que tienen un número (`seq`) que ya pasó |
+| El mismo evento | Kafka entrega A dos veces | `channel`: ignora las versiones que ya vio. `sms`: la misma regla `UNIQUE` |
+| **Otro evento, mismo aviso** | A y B, el caso de arriba | `sms` y `channel`: `UNIQUE (delivery_id, kind)` |
+| El envío de un SMS | `sms` muere después de enviarlo y antes de anotarlo | El proveedor: recibe siempre la misma clave para ese SMS e ignora el segundo |
+
+## Qué ganamos
+
+La regla la cumple la base de datos. Aunque el código tenga un error, no puede haber
+dos mensajes del mismo tipo para una entrega.
+
+## Qué nos cuesta
+
+- Hay que decidir qué cuenta como "el mismo aviso". Por ejemplo, si la señal se corta
+  dos veces en un viaje, el canal reabre la alerta que ya tenía en vez de crear otra.
+- **Queda un caso sin cubrir.** Si `sms` estuvo caído y al volver lee juntos el
+  despegue y la llegada, saltea el "en camino", que ya no sirve. Pero para eso espera
+  solo 1 s: si la llegada se lee más tarde, el cliente puede recibir los dos SMS casi
+  juntos.

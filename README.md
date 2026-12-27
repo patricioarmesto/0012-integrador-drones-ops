@@ -134,10 +134,10 @@ Para leer el código, empezá por `internal/contract`, seguí con
 
 ## Decisiones
 
-- [ADR-001: eventos entre módulos](docs/adr/ADR-001-eventos-entre-modulos.md)
-- [ADR-002: outbox](docs/adr/ADR-002-outbox.md)
-- [ADR-003: idempotencia por clave de negocio](docs/adr/ADR-003-idempotencia-por-clave-de-negocio.md)
-- [ADR-004: fuera de alcance](docs/adr/ADR-004-fuera-de-alcance.md)
+- [ADR-001: los cambios de una entrega se avisan por eventos](docs/adr/ADR-001-eventos-entre-modulos.md)
+- [ADR-002: guardar el evento junto con el cambio (outbox)](docs/adr/ADR-002-outbox.md)
+- [ADR-003: un solo aviso de cada tipo por entrega](docs/adr/ADR-003-idempotencia-por-clave-de-negocio.md)
+- [ADR-004: qué dejamos afuera a propósito](docs/adr/ADR-004-fuera-de-alcance.md)
 
 ### Qué cambió al integrar
 
