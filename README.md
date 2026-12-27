@@ -34,6 +34,37 @@ Si el 3000 está ocupado: `PORT=3100 docker compose up`. Para empezar de cero:
 | **Otro evento, mismo aviso** | volver a `flying` es un cambio legítimo | `UNIQUE (delivery_id, kind)` |
 | El mismo SMS enviado dos veces | `sms` muere entre enviar y anotarlo | el proveedor descarta por clave de idempotencia |
 
+Así se ve la tercera fila, con un corte que termina antes de llegar a destino:
+
+```mermaid
+sequenceDiagram
+    participant D as drones
+    participant F as fleet
+    participant C as channel
+    participant S as sms
+    actor P as Cliente
+
+    Note over D,P: Los eventos viajan por Kafka
+    F->>C: flying
+    F->>S: flying
+    S->>P: SMS "está en camino"
+
+    Note over D: Cortar señal: sigue volando
+    Note over F: 5 s sin telemetría
+    F->>C: signal_lost
+    Note over C: Abre la alerta
+    F->>S: signal_lost
+    Note over S: No es un aviso para el cliente
+
+    Note over D: Devolver señal
+    D->>F: Las últimas 5 muestras otra vez + las atrasadas
+    Note over F: Descarta las repetidas (seq <= last_seq)<br/>Una muestra reciente prueba que hay señal
+    F->>C: flying, con event_id y version nuevos
+    Note over C: Resuelve la alerta
+    F->>S: flying, con event_id y version nuevos
+    Note over S: Ya existe (delivery_id, on_the_way)<br/>UNIQUE lo frena: no hay segundo SMS
+```
+
 La tercera fila es la lección: descartar por `event_id` no alcanza, porque el
 segundo "en camino" no es un evento repetido.
 
@@ -44,13 +75,39 @@ Otras dos fallas para probar:
 - **Proveedor caído:** tocá **Simular caída del proveedor** y despachá. Después de
   tres intentos, el canal pide llamar al cliente.
 
-## Arquitectura en texto
+## Arquitectura
 
+```mermaid
+flowchart LR
+    ui["frontend<br/>React + nginx"]
+
+    subgraph modulos["Módulos"]
+        drones
+        fleet
+        channel
+        sms["sms<br/>+ proveedor simulado"]
+    end
+
+    subgraph pg["Postgres"]
+        dbf[("fleet")]
+        dbc[("channel")]
+        dbs[("sms")]
+    end
+
+    ui -. "HTTP a los cuatro, WebSocket a channel" .-> modulos
+    drones -. "HTTP: vuelos abiertos" .-> fleet
+
+    drones == "telemetry.events" ==> fleet
+    fleet == "delivery.status_changed" ==> channel
+    fleet == "delivery.status_changed" ==> sms
+    sms == "sms.failed" ==> channel
+
+    fleet --- dbf
+    channel --- dbc
+    sms --- dbs
 ```
-drones ── telemetry.events ──► fleet ── delivery.status_changed ──┬──► channel
-                                                                  └──► sms
-                               channel ◄────── sms.failed ───────────── sms
-```
+
+Flecha gruesa: evento por Kafka. Punteada: pedido directo. Línea simple: datos propios.
 
 | Servicio | Hace | Datos propios |
 |---|---|---|
