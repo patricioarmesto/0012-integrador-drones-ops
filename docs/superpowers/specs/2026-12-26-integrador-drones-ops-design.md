@@ -1,5 +1,7 @@
 # Diseño: 0012-integrador-drones-ops — Centro de operaciones de drones
 
+> Registro histórico: es lo que se diseñó antes de construir. Cómo es hoy está en el [README](../../../README.md); el porqué de cada decisión, en los [ADRs](../../adr/).
+
 Curso "¿Cómo funciona...?", nivel Avanzado (integrador). Une 0009-twilio, 0010-slack y 0011-zipline.
 
 ## Intención
